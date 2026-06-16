@@ -4,7 +4,10 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use support::app::setup_test_app;
-use support::fixtures::{minimal_valid_pdf, multipart_pdf_body};
+use support::fixtures::{
+    minimal_docx_bytes, minimal_png_bytes, minimal_valid_pdf, multipart_images_body,
+    multipart_pdf_body,
+};
 use task_tools::domain::conversion_job::JobType;
 use task_tools::domain::storage::StorageRepository;
 use task_tools::infrastructure::local_storage_repository::LocalStorageRepository;
@@ -318,4 +321,385 @@ async fn download_done_job_returns_file() {
         .expect("download body")
         .to_bytes();
     assert_eq!(bytes.as_ref(), b"fake-docx-content");
+}
+
+#[tokio::test]
+async fn upload_word_to_pdf_creates_draft_job() {
+    if std::env::var("DATABASE_URL").is_err() {
+        eprintln!("skipping: DATABASE_URL not set");
+        return;
+    }
+
+    let app = setup_test_app().await;
+    let (content_type, body) = multipart_pdf_body("report.docx", &minimal_docx_bytes());
+
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/convert/word-to-pdf")
+                .header("authorization", format!("Bearer {}", app.token))
+                .header("content-type", content_type)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .expect("response");
+
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+
+    let json = body_to_json(response.into_body()).await;
+    assert_eq!(json["success"], true);
+    assert_eq!(json["data"]["status"], "draft");
+}
+
+#[tokio::test]
+async fn upload_image_to_pdf_creates_draft_job() {
+    if std::env::var("DATABASE_URL").is_err() {
+        eprintln!("skipping: DATABASE_URL not set");
+        return;
+    }
+
+    let app = setup_test_app().await;
+    let (content_type, body) = multipart_images_body(
+        &[
+            ("a.png".to_string(), &minimal_png_bytes()),
+            ("b.png".to_string(), &minimal_png_bytes()),
+        ],
+        None,
+    );
+
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/convert/image-to-pdf")
+                .header("authorization", format!("Bearer {}", app.token))
+                .header("content-type", content_type)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .expect("response");
+
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+
+    let json = body_to_json(response.into_body()).await;
+    assert_eq!(json["data"]["status"], "draft");
+}
+
+#[tokio::test]
+async fn upload_pdf_to_image_creates_draft_job() {
+    if std::env::var("DATABASE_URL").is_err() {
+        eprintln!("skipping: DATABASE_URL not set");
+        return;
+    }
+
+    let app = setup_test_app().await;
+    let (content_type, body) = multipart_pdf_body("doc.pdf", &minimal_valid_pdf());
+
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/convert/pdf-to-image")
+                .header("authorization", format!("Bearer {}", app.token))
+                .header("content-type", content_type)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .expect("response");
+
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+
+    let json = body_to_json(response.into_body()).await;
+    assert_eq!(json["data"]["status"], "draft");
+}
+
+#[tokio::test]
+async fn word_to_pdf_without_token_returns_401() {
+    if std::env::var("DATABASE_URL").is_err() {
+        eprintln!("skipping: DATABASE_URL not set");
+        return;
+    }
+
+    let app = setup_test_app().await;
+    let (content_type, body) = multipart_pdf_body("report.docx", &minimal_docx_bytes());
+
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/convert/word-to-pdf")
+                .header("content-type", content_type)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .expect("response");
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn image_to_pdf_without_token_returns_401() {
+    if std::env::var("DATABASE_URL").is_err() {
+        eprintln!("skipping: DATABASE_URL not set");
+        return;
+    }
+
+    let app = setup_test_app().await;
+    let (content_type, body) = multipart_images_body(
+        &[
+            ("a.png".to_string(), &minimal_png_bytes()),
+            ("b.png".to_string(), &minimal_png_bytes()),
+        ],
+        None,
+    );
+
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/convert/image-to-pdf")
+                .header("content-type", content_type)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .expect("response");
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn pdf_to_image_without_token_returns_401() {
+    if std::env::var("DATABASE_URL").is_err() {
+        eprintln!("skipping: DATABASE_URL not set");
+        return;
+    }
+
+    let app = setup_test_app().await;
+    let (content_type, body) = multipart_pdf_body("doc.pdf", &minimal_valid_pdf());
+
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/convert/pdf-to-image")
+                .header("content-type", content_type)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .expect("response");
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+fn build_minimal_zip() -> Vec<u8> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    writer
+        .start_file("page_1.txt", options)
+        .expect("start_file");
+    writer.write_all(b"page-1").expect("write_all");
+    let cursor = writer.finish().expect("finish zip");
+    cursor.into_inner()
+}
+
+#[tokio::test]
+async fn download_pdf_to_image_returns_zip() {
+    if std::env::var("DATABASE_URL").is_err() {
+        eprintln!("skipping: DATABASE_URL not set");
+        return;
+    }
+
+    let app = setup_test_app().await;
+    let (content_type, body) = multipart_pdf_body("doc.pdf", &minimal_valid_pdf());
+
+    let upload_response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/convert/pdf-to-image")
+                .header("authorization", format!("Bearer {}", app.token))
+                .header("content-type", content_type)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .expect("upload response");
+
+    assert_eq!(upload_response.status(), StatusCode::ACCEPTED);
+    let upload_json = body_to_json(upload_response.into_body()).await;
+    let job_id = upload_json["data"]["id"]
+        .as_str()
+        .expect("job id")
+        .parse::<Uuid>()
+        .expect("valid uuid");
+
+    sqlx::query(
+        r#"
+        UPDATE conversion_jobs
+        SET status = 'done', output_file = $1
+        WHERE id = $2
+        "#,
+    )
+    .bind(format!("outputs/{job_id}/output.zip"))
+    .bind(job_id)
+    .execute(&app.pool)
+    .await
+    .expect("mark job done");
+
+    let zip_bytes = build_minimal_zip();
+    let storage = LocalStorageRepository::new(app.storage_dir.path(), 50);
+    storage
+        .save_output(job_id, JobType::PdfToImage, &zip_bytes)
+        .await
+        .expect("save output");
+
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/convert/jobs/{job_id}/download"))
+                .header("authorization", format!("Bearer {}", app.token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("download response");
+
+    if response.status() != StatusCode::OK {
+        let error_body = body_to_json(response.into_body()).await;
+        panic!("download failed: {error_body}");
+    }
+
+    assert_eq!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok()),
+        Some("application/zip")
+    );
+
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("download body")
+        .to_bytes();
+    assert!(!bytes.is_empty());
+    assert_eq!(&bytes[..2], b"PK");
+}
+
+#[tokio::test]
+async fn download_page_returns_png() {
+    if std::env::var("DATABASE_URL").is_err() {
+        eprintln!("skipping: DATABASE_URL not set");
+        return;
+    }
+
+    let app = setup_test_app().await;
+    let (content_type, body) = multipart_pdf_body("doc.pdf", &minimal_valid_pdf());
+
+    let upload_response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/convert/pdf-to-image")
+                .header("authorization", format!("Bearer {}", app.token))
+                .header("content-type", content_type)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .expect("upload response");
+
+    assert_eq!(upload_response.status(), StatusCode::ACCEPTED);
+    let upload_json = body_to_json(upload_response.into_body()).await;
+    let job_id = upload_json["data"]["id"]
+        .as_str()
+        .expect("job id")
+        .parse::<Uuid>()
+        .expect("valid uuid");
+
+    sqlx::query(
+        r#"
+        UPDATE conversion_jobs
+        SET status = 'done', output_file = $1
+        WHERE id = $2
+        "#,
+    )
+    .bind(format!("outputs/{job_id}/output.zip"))
+    .bind(job_id)
+    .execute(&app.pool)
+    .await
+    .expect("mark job done");
+
+    let storage = LocalStorageRepository::new(app.storage_dir.path(), 50);
+    storage
+        .save_page_images(job_id, &[(1u32, minimal_png_bytes())])
+        .await
+        .expect("save page images");
+
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/convert/jobs/{job_id}/pages/1"))
+                .header("authorization", format!("Bearer {}", app.token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("page download response");
+
+    if response.status() != StatusCode::OK {
+        let error_body = body_to_json(response.into_body()).await;
+        panic!("page download failed: {error_body}");
+    }
+
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .expect("content-type header");
+    assert!(
+        content_type.starts_with("image/png"),
+        "unexpected content-type: {content_type}"
+    );
+
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("page body")
+        .to_bytes();
+    assert!(!bytes.is_empty());
 }

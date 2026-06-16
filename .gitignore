@@ -4,6 +4,7 @@
 .env
 openspec/
 .opencode/
+.omo-lite/
 
 storage/outputs/
 storage/uploads/

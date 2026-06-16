@@ -2,7 +2,7 @@ mod support;
 
 use std::sync::Arc;
 
-use support::fixtures::minimal_valid_pdf;
+use support::fixtures::{minimal_docx_bytes, minimal_png_bytes, minimal_valid_pdf};
 use support::mocks::{MockActivityLogRepo, MockJobRepo, MockStorage, conversion_service};
 use task_tools::application::error::ApplicationError;
 use task_tools::domain::conversion_job::{ConversionJob, JobStatus, JobType};
@@ -244,4 +244,204 @@ async fn list_jobs_paginates_correctly() {
         .await
         .expect("out of range page should return empty");
     assert!(beyond.is_empty());
+}
+
+#[tokio::test]
+async fn upload_word_to_pdf_creates_draft_job_and_logs_activity() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let job_repo = Arc::new(MockJobRepo::new());
+    let activity_repo = Arc::new(MockActivityLogRepo::new());
+    let storage = Arc::new(MockStorage::new(temp.path().to_path_buf()));
+    storage.ensure_layout().await.expect("storage layout");
+
+    let service = conversion_service(
+        job_repo.clone(),
+        activity_repo.clone(),
+        storage,
+        temp.path().to_path_buf(),
+    );
+
+    let user_id = Uuid::new_v4();
+    let docx = minimal_docx_bytes();
+
+    let result = service
+        .upload_word_to_pdf(user_id, &docx, "report.docx")
+        .await
+        .expect("upload should succeed");
+
+    assert_eq!(result.job.status, JobStatus::Draft);
+    assert_eq!(result.job.job_type, JobType::WordToPdf);
+    assert_eq!(result.job.user_id, user_id);
+
+    let logs = activity_repo.logs().await;
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].action, "upload_word");
+}
+
+#[tokio::test]
+async fn upload_word_to_pdf_rejects_non_word_extension() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let service = conversion_service(
+        Arc::new(MockJobRepo::new()),
+        Arc::new(MockActivityLogRepo::new()),
+        Arc::new(MockStorage::new(temp.path().to_path_buf())),
+        temp.path().to_path_buf(),
+    );
+
+    let err = service
+        .upload_word_to_pdf(Uuid::new_v4(), &minimal_docx_bytes(), "notes.txt")
+        .await
+        .expect_err("txt upload should fail");
+
+    assert!(matches!(err, ApplicationError::InvalidFile(_)));
+}
+
+#[tokio::test]
+async fn upload_image_to_pdf_creates_draft_job_with_ordered_files() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let job_repo = Arc::new(MockJobRepo::new());
+    let activity_repo = Arc::new(MockActivityLogRepo::new());
+    let storage = Arc::new(MockStorage::new(temp.path().to_path_buf()));
+    storage.ensure_layout().await.expect("storage layout");
+
+    let service = conversion_service(
+        job_repo.clone(),
+        activity_repo.clone(),
+        storage,
+        temp.path().to_path_buf(),
+    );
+
+    let user_id = Uuid::new_v4();
+    let files = vec![
+        (minimal_png_bytes(), "a.png".to_string()),
+        (minimal_png_bytes(), "b.png".to_string()),
+    ];
+    let order = [1usize, 0];
+
+    let result = service
+        .upload_image_to_pdf(user_id, &files, Some(&order))
+        .await
+        .expect("upload should succeed");
+
+    assert_eq!(result.job.status, JobStatus::Draft);
+    assert_eq!(result.job.job_type, JobType::ImageToPdf);
+    assert_eq!(result.job.user_id, user_id);
+
+    let logs = activity_repo.logs().await;
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].action, "upload_images");
+}
+
+#[tokio::test]
+async fn upload_image_to_pdf_rejects_empty_file_list() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let service = conversion_service(
+        Arc::new(MockJobRepo::new()),
+        Arc::new(MockActivityLogRepo::new()),
+        Arc::new(MockStorage::new(temp.path().to_path_buf())),
+        temp.path().to_path_buf(),
+    );
+
+    let files: Vec<(Vec<u8>, String)> = Vec::new();
+    let err = service
+        .upload_image_to_pdf(Uuid::new_v4(), &files, None)
+        .await
+        .expect_err("empty file list should fail");
+
+    assert!(matches!(err, ApplicationError::InvalidFile(_)));
+}
+
+#[tokio::test]
+async fn upload_image_to_pdf_rejects_too_many_files() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let service = conversion_service(
+        Arc::new(MockJobRepo::new()),
+        Arc::new(MockActivityLogRepo::new()),
+        Arc::new(MockStorage::new(temp.path().to_path_buf())),
+        temp.path().to_path_buf(),
+    );
+
+    let files: Vec<(Vec<u8>, String)> = (0..51)
+        .map(|_| (minimal_png_bytes(), "x.png".to_string()))
+        .collect();
+    let err = service
+        .upload_image_to_pdf(Uuid::new_v4(), &files, None)
+        .await
+        .expect_err("too many files should fail");
+
+    assert!(matches!(err, ApplicationError::InvalidFile(_)));
+}
+
+#[tokio::test]
+async fn upload_image_to_pdf_rejects_invalid_order_length() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let service = conversion_service(
+        Arc::new(MockJobRepo::new()),
+        Arc::new(MockActivityLogRepo::new()),
+        Arc::new(MockStorage::new(temp.path().to_path_buf())),
+        temp.path().to_path_buf(),
+    );
+
+    let files = vec![
+        (minimal_png_bytes(), "a.png".to_string()),
+        (minimal_png_bytes(), "b.png".to_string()),
+    ];
+    let order = [0usize, 1, 2];
+
+    let err = service
+        .upload_image_to_pdf(Uuid::new_v4(), &files, Some(&order))
+        .await
+        .expect_err("order length mismatch should fail");
+
+    assert!(matches!(err, ApplicationError::InvalidFile(_)));
+}
+
+#[tokio::test]
+async fn upload_pdf_to_image_creates_draft_job_and_logs_activity() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let job_repo = Arc::new(MockJobRepo::new());
+    let activity_repo = Arc::new(MockActivityLogRepo::new());
+    let storage = Arc::new(MockStorage::new(temp.path().to_path_buf()));
+    storage.ensure_layout().await.expect("storage layout");
+
+    let service = conversion_service(
+        job_repo.clone(),
+        activity_repo.clone(),
+        storage,
+        temp.path().to_path_buf(),
+    );
+
+    let user_id = Uuid::new_v4();
+    let pdf = minimal_valid_pdf();
+
+    let result = service
+        .upload_pdf_to_image(user_id, &pdf, "doc.pdf")
+        .await
+        .expect("upload should succeed");
+
+    assert_eq!(result.job.status, JobStatus::Draft);
+    assert_eq!(result.job.job_type, JobType::PdfToImage);
+    assert_eq!(result.job.user_id, user_id);
+
+    let logs = activity_repo.logs().await;
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].action, "upload_pdf_to_image");
+}
+
+#[tokio::test]
+async fn upload_pdf_to_image_rejects_non_pdf_extension() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let service = conversion_service(
+        Arc::new(MockJobRepo::new()),
+        Arc::new(MockActivityLogRepo::new()),
+        Arc::new(MockStorage::new(temp.path().to_path_buf())),
+        temp.path().to_path_buf(),
+    );
+
+    let err = service
+        .upload_pdf_to_image(Uuid::new_v4(), &minimal_valid_pdf(), "doc.txt")
+        .await
+        .expect_err("txt upload should fail");
+
+    assert!(matches!(err, ApplicationError::InvalidFile(_)));
 }
