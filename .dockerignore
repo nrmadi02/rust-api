@@ -1,0 +1,23 @@
+.git
+.env
+.env.*
+target
+storage
+*.log
+
+# Docker / compose files (not needed inside the image)
+Dockerfile*
+compose*.yml
+compose*.yaml
+docker-compose*.yml
+docker-compose*.yaml
+
+# Non-production code & docs (reduce build context bloat)
+tests/
+docs/
+benches/
+examples/
+
+.vscode
+.idea
+.cargo

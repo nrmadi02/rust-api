@@ -1,30 +1,136 @@
-version: "3.9"
+name: task-tools
 
 services:
-  # ─────────────────────────────────────────────
-  # unoserver — LibreOffice conversion daemon
-  # ─────────────────────────────────────────────
+  postgres:
+    image: postgres:16.4-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-task_tools}
+      POSTGRES_USER: ${POSTGRES_USER:-task_tools}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-task_tools} -d ${POSTGRES_DB:-task_tools}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - backend
+
   unoserver:
     build:
       context: ./docker/unoserver
       dockerfile: Dockerfile
-    container_name: task-tools-unoserver
-    ports:
-      - "2003:2003"
     restart: unless-stopped
-    # Resource limit — LibreOffice butuh cukup memory
+    environment:
+      TZ: ${TZ:-Asia/Jakarta}
+    expose:
+      - "2003"
     mem_limit: 1g
     cpus: "1.0"
-    environment:
-      - TZ=Asia/Jakarta
-    # Volume untuk file upload/output (shared dengan app)
-    volumes:
-      - uploads_data:/app/uploads
-      - outputs_data:/app/outputs
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python3 -c \"import socket; s=socket.create_connection(('127.0.0.1', 2003), 2); s.close()\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - backend
 
-# ─────────────────────────────────────────────
-# Named volumes
-# ─────────────────────────────────────────────
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    environment:
+      # Port yang didengar app DI DALAM container. Semua referensi port di bawah
+      # (mapping, healthcheck) memakai var yang sama supaya konsisten saat diubah.
+      PORT: ${CONTAINER_PORT:-3000}
+
+      # Wajib memakai hostname service Compose, bukan localhost.
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL=postgres://task_tools:<password>@postgres:5432/task_tools}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-86400}
+
+      UNOSERVER_HOST: unoserver
+      UNOSERVER_PORT: "2003"
+      UNOSERVER_TIMEOUT_SECS: ${UNOSERVER_TIMEOUT_SECS:-60}
+
+      STORAGE_BASE_PATH: /app/storage
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+
+      # RustFS eksternal. Tidak ada service RustFS di Compose ini.
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
+      S3_PRESIGN_TTL_SECS: ${S3_PRESIGN_TTL_SECS:-300}
+
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-10}
+      FILE_TTL_HOURS: ${FILE_TTL_HOURS:-24}
+      DRAFT_TTL_HOURS: ${DRAFT_TTL_HOURS:-1}
+      CLEANUP_INTERVAL_SECS: ${CLEANUP_INTERVAL_SECS:-3600}
+
+      GS_BINARY_PATH: /usr/bin/gs
+      GS_TIMEOUT_SECS: ${GS_TIMEOUT_SECS:-60}
+
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-1000}
+      WORKER_STALE_JOB_THRESHOLD_SECS: ${WORKER_STALE_JOB_THRESHOLD_SECS:-120}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+
+    ports:
+      # Host port (APP_PORT, bisa beda per app di Coolify) → container port (CONTAINER_PORT).
+      # CONTAINER_PORT harus sama dengan PORT env di atas (port yang didengar app).
+      - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-8888}:${CONTAINER_PORT:-3000}"
+
+    volumes:
+      - app_storage:/app/storage
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      unoserver:
+        condition: service_healthy
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl --fail http://127.0.0.1:${PORT:-3000}/ || exit 1",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+    networks:
+      - backend
+
 volumes:
-  uploads_data:
-  outputs_data:
+  postgres_data:
+  app_storage:
+
+networks:
+  backend:
+    driver: bridge
