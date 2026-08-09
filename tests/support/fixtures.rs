@@ -256,3 +256,69 @@ pub fn multipart_merge_pdf_body(
 
     (format!("multipart/form-data; boundary={boundary}"), body)
 }
+
+pub fn minimal_png_bytes() -> Vec<u8> {
+    let img = image::RgbImage::from_pixel(2, 2, image::Rgb([255, 0, 0]));
+    let mut buf = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+        .expect("failed to encode png");
+    buf
+}
+
+pub fn minimal_jpeg_bytes() -> Vec<u8> {
+    let img = image::RgbImage::from_pixel(2, 2, image::Rgb([0, 255, 0]));
+    let mut buf = Vec::new();
+    img.write_to(
+        &mut std::io::Cursor::new(&mut buf),
+        image::ImageFormat::Jpeg,
+    )
+    .expect("failed to encode jpeg");
+    buf
+}
+
+pub fn minimal_docx_bytes() -> Vec<u8> {
+    let mut bytes = vec![0x50, 0x4B, 0x03, 0x04];
+    bytes.extend_from_slice(b"mock-docx-payload");
+    bytes
+}
+
+pub fn minimal_doc_bytes() -> Vec<u8> {
+    let mut bytes = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    bytes.extend_from_slice(b"mock-doc-payload");
+    bytes
+}
+
+pub fn multipart_images_body(
+    files: &[(String, &[u8])],
+    order: Option<&[usize]>,
+) -> (String, Vec<u8>) {
+    let boundary = "----task-tools-test-boundary";
+    let mut body = Vec::new();
+
+    for (filename, bytes) in files {
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        body.extend_from_slice(
+            format!("Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n")
+                .as_bytes(),
+        );
+        body.extend_from_slice(b"Content-Type: image/png\r\n\r\n");
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+
+    if let Some(indices) = order {
+        let joined = indices
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        body.extend_from_slice(b"Content-Disposition: form-data; name=\"order\"\r\n\r\n");
+        body.extend_from_slice(joined.as_bytes());
+        body.extend_from_slice(b"\r\n");
+    }
+
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
