@@ -29,4 +29,20 @@ impl ActivityLogService {
             .await
             .map_err(ApplicationError::Unexpected)
     }
+
+    /// Best-effort activity logging. Returns `true` on success, `false` on failure.
+    pub async fn log_activity(&self, activity: ActivityLog) -> bool {
+        match self.activity_log_repo.log_activity(&activity).await {
+            Ok(()) => true,
+            Err(err) => {
+                log::error!(
+                    "Failed to log activity {} for resource {:?}: {}",
+                    activity.action,
+                    activity.resource_id,
+                    err
+                );
+                false
+            }
+        }
+    }
 }

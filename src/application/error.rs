@@ -1,7 +1,9 @@
 use thiserror::Error;
 
+use crate::domain::excel_validator::ExcelValidationError;
 use crate::domain::image_validator::ImageValidationError;
 use crate::domain::pdf_validator::PdfValidationError;
+use crate::domain::ppt_validator::PptValidationError;
 use crate::domain::storage::StorageError;
 use crate::domain::word_validator::WordValidationError;
 
@@ -31,6 +33,8 @@ pub enum ApplicationError {
     JobNotDraft,
     #[error("job is not done yet")]
     JobNotDone,
+    #[error("compression service unavailable")]
+    CompressionUnavailable,
 }
 
 #[derive(Debug)]
@@ -107,7 +111,43 @@ impl From<ImageValidationError> for ApplicationError {
                 max_mb, actual_bytes
             )),
             InvalidFormat => ApplicationError::InvalidFile("Not a valid image file".into()),
-            DecodeFailed(msg) => ApplicationError::InvalidFile(format!("Image decode failed: {msg}")),
+            DecodeFailed(msg) => {
+                ApplicationError::InvalidFile(format!("Image decode failed: {msg}"))
+            }
+        }
+    }
+}
+
+impl From<ExcelValidationError> for ApplicationError {
+    fn from(err: ExcelValidationError) -> Self {
+        use ExcelValidationError::*;
+        match err {
+            EmptyFile => ApplicationError::InvalidFile("File is empty".into()),
+            FileTooLarge {
+                max_mb,
+                actual_bytes,
+            } => ApplicationError::InvalidFile(format!(
+                "File too large (max {}MB, got {} bytes)",
+                max_mb, actual_bytes
+            )),
+            InvalidFormat => ApplicationError::InvalidFile("Not a valid Excel file".into()),
+        }
+    }
+}
+
+impl From<PptValidationError> for ApplicationError {
+    fn from(err: PptValidationError) -> Self {
+        use PptValidationError::*;
+        match err {
+            EmptyFile => ApplicationError::InvalidFile("File is empty".into()),
+            FileTooLarge {
+                max_mb,
+                actual_bytes,
+            } => ApplicationError::InvalidFile(format!(
+                "File too large (max {}MB, got {} bytes)",
+                max_mb, actual_bytes
+            )),
+            InvalidFormat => ApplicationError::InvalidFile("Not a valid PPT file".into()),
         }
     }
 }

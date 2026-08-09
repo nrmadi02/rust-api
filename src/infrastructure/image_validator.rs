@@ -48,7 +48,9 @@ impl ImageValidator for SimpleImageValidator {
 
 fn is_valid_image_magic(bytes: &[u8], extension: &str) -> bool {
     match extension {
-        "jpg" | "jpeg" => bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF,
+        "jpg" | "jpeg" => {
+            bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF
+        }
         "png" => bytes.len() >= 8 && bytes[..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
         _ => false,
     }
@@ -69,8 +71,11 @@ mod tests {
     fn create_minimal_jpeg() -> Vec<u8> {
         let img = image::RgbImage::from_pixel(2, 2, image::Rgb([0, 255, 0]));
         let mut buf = Vec::new();
-        img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Jpeg)
-            .unwrap();
+        img.write_to(
+            &mut std::io::Cursor::new(&mut buf),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
         buf
     }
 

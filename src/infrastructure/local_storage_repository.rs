@@ -35,7 +35,8 @@ impl LocalStorageRepository {
     }
 
     fn input_file(&self, user_id: Uuid, job_id: Uuid, extension: &str) -> PathBuf {
-        self.input_dir(user_id, job_id).join(format!("input.{}", extension))
+        self.input_dir(user_id, job_id)
+            .join(format!("input.{}", extension))
     }
 
     fn image_dir(&self, user_id: Uuid, job_id: Uuid) -> PathBuf {
@@ -43,7 +44,17 @@ impl LocalStorageRepository {
     }
 
     fn image_file(&self, user_id: Uuid, job_id: Uuid, index: usize, extension: &str) -> PathBuf {
-        self.image_dir(user_id, job_id).join(format!("page_{:03}.{}", index, extension))
+        self.image_dir(user_id, job_id)
+            .join(format!("page_{:03}.{}", index, extension))
+    }
+
+    fn pdf_dir(&self, user_id: Uuid, job_id: Uuid) -> PathBuf {
+        self.input_dir(user_id, job_id).join("pdfs")
+    }
+
+    fn pdf_file(&self, user_id: Uuid, job_id: Uuid, index: usize) -> PathBuf {
+        self.pdf_dir(user_id, job_id)
+            .join(format!("input_{:03}.pdf", index))
     }
 
     fn output_dir(&self, job_id: Uuid) -> PathBuf {
@@ -109,6 +120,10 @@ impl StorageRepository for LocalStorageRepository {
         format!("uploads/{}/{}/images/", user_id, job_id)
     }
 
+    fn pdf_dir_relative_path(&self, user_id: Uuid, job_id: Uuid) -> String {
+        format!("uploads/{}/{}/pdfs/", user_id, job_id)
+    }
+
     async fn ensure_layout(&self) -> StorageResult<()> {
         fs::create_dir_all(self.uploads_root())
             .await
@@ -148,6 +163,18 @@ impl StorageRepository for LocalStorageRepository {
         Self::write_file(&path, data).await
     }
 
+    async fn save_pdf_input(
+        &self,
+        user_id: Uuid,
+        job_id: Uuid,
+        index: usize,
+        data: &[u8],
+    ) -> StorageResult<()> {
+        self.check_size(data)?;
+        let path = self.pdf_file(user_id, job_id, index);
+        Self::write_file(&path, data).await
+    }
+
     async fn save_output(
         &self,
         job_id: Uuid,
@@ -159,7 +186,12 @@ impl StorageRepository for LocalStorageRepository {
         Ok(path)
     }
 
-    async fn read_input(&self, user_id: Uuid, job_id: Uuid, extension: &str) -> StorageResult<Vec<u8>> {
+    async fn read_input(
+        &self,
+        user_id: Uuid,
+        job_id: Uuid,
+        extension: &str,
+    ) -> StorageResult<Vec<u8>> {
         let path = self.input_file(user_id, job_id, extension);
         fs::read(&path).await.map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
@@ -181,6 +213,31 @@ impl StorageRepository for LocalStorageRepository {
         })
     }
 
+    async fn read_pdf_inputs(&self, user_id: Uuid, job_id: Uuid) -> StorageResult<Vec<Vec<u8>>> {
+        let dir = self.pdf_dir(user_id, job_id);
+        let mut entries: Vec<_> = std::fs::read_dir(&dir)
+            .map_err(|e| StorageError::Io(e.to_string()))?
+            .filter_map(|e| e.ok())
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+
+        let mut inputs = Vec::new();
+        for entry in entries {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "pdf") {
+                let data = fs::read(&path).await.map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        StorageError::NotFound
+                    } else {
+                        StorageError::Io(e.to_string())
+                    }
+                })?;
+                inputs.push(data);
+            }
+        }
+        Ok(inputs)
+    }
+
     async fn delete_job_files(&self, user_id: Uuid, job_id: Uuid) -> StorageResult<()> {
         let input_dir = self.input_dir(user_id, job_id);
         let output_dir = self.output_dir(job_id);
@@ -198,11 +255,7 @@ impl StorageRepository for LocalStorageRepository {
         Ok(())
     }
 
-    async fn save_page_images(
-        &self,
-        job_id: Uuid,
-        pages: &[(u32, Vec<u8>)],
-    ) -> StorageResult<()> {
+    async fn save_page_images(&self, job_id: Uuid, pages: &[(u32, Vec<u8>)]) -> StorageResult<()> {
         let dir = self.pages_dir(job_id);
         fs::create_dir_all(&dir)
             .await
@@ -223,5 +276,13 @@ impl StorageRepository for LocalStorageRepository {
                 StorageError::Io(e.to_string())
             }
         })
+    }
+
+    async fn presigned_download_url(
+        &self,
+        _key: &str,
+        _ttl_secs: u64,
+    ) -> StorageResult<Option<String>> {
+        Ok(None) // Local FS does not support presigned URLs.
     }
 }

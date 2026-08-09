@@ -29,9 +29,10 @@ impl ConversionJobRepository for PgConversionJobRepository {
                 status,
                 input_file,
                 output_file,
-                error_message
+                error_message,
+                metadata
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             RETURNING
                 id,
                 user_id,
@@ -41,6 +42,7 @@ impl ConversionJobRepository for PgConversionJobRepository {
                 output_file,
                 error_message,
                 duration_ms,
+                metadata,
                 created_at,
                 updated_at
             "#,
@@ -51,6 +53,7 @@ impl ConversionJobRepository for PgConversionJobRepository {
             job.input_file,
             job.output_file,
             job.error_message,
+            job.metadata,
         )
         .fetch_one(&self.pool)
         .await?;
@@ -71,6 +74,7 @@ impl ConversionJobRepository for PgConversionJobRepository {
                 output_file,
                 error_message,
                 duration_ms,
+                metadata,
                 created_at,
                 updated_at
             FROM conversion_jobs
@@ -106,6 +110,7 @@ impl ConversionJobRepository for PgConversionJobRepository {
                 output_file,
                 error_message,
                 duration_ms,
+                metadata,
                 created_at,
                 updated_at
             FROM conversion_jobs
@@ -165,6 +170,7 @@ impl ConversionJobRepository for PgConversionJobRepository {
                 output_file,
                 error_message,
                 duration_ms,
+                metadata,
                 created_at,
                 updated_at
             "#,
@@ -198,5 +204,78 @@ impl ConversionJobRepository for PgConversionJobRepository {
         }
 
         Ok(())
+    }
+
+    async fn claim_next_queued(&self) -> Result<Option<ConversionJob>, DynError> {
+        let mut tx = self.pool.begin().await?;
+
+        let row = sqlx::query_as!(
+            ConversionJob,
+            r#"
+            SELECT
+                id,
+                user_id,
+                job_type as "job_type: JobType",
+                status as "status: JobStatus",
+                input_file,
+                output_file,
+                error_message,
+                duration_ms,
+                metadata,
+                created_at,
+                updated_at
+            FROM conversion_jobs
+            WHERE status = 'queued'
+            ORDER BY created_at
+            FOR UPDATE SKIP LOCKED
+            LIMIT 1
+            "#,
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some(job) = row else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+
+        sqlx::query!(
+            r#"
+            UPDATE conversion_jobs
+            SET status = 'processing', updated_at = NOW()
+            WHERE id = $1
+            "#,
+            job.id,
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        // Re-fetch dalam transaksi yang sama sehingga status `processing` ikut terekam.
+        let claimed = sqlx::query_as!(
+            ConversionJob,
+            r#"
+            SELECT
+                id,
+                user_id,
+                job_type as "job_type: JobType",
+                status as "status: JobStatus",
+                input_file,
+                output_file,
+                error_message,
+                duration_ms,
+                metadata,
+                created_at,
+                updated_at
+            FROM conversion_jobs
+            WHERE id = $1
+            "#,
+            job.id,
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(Some(claimed))
     }
 }

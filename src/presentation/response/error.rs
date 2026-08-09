@@ -152,6 +152,11 @@ impl From<ApplicationError> for AppError {
                 "JOB_NOT_DONE",
                 "Job is not done yet",
             ),
+            ApplicationError::CompressionUnavailable => AppError::custom(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "COMPRESSION_UNAVAILABLE",
+                "PDF compression service is unavailable",
+            ),
         }
     }
 }

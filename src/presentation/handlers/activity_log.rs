@@ -33,12 +33,7 @@ pub async fn list_activity_logs(
 
     let (logs, total) = state
         .activity_log_service
-        .list_my_activity_logs(
-            auth.user_id,
-            page,
-            per_page,
-            query.action.as_deref(),
-        )
+        .list_my_activity_logs(auth.user_id, page, per_page, query.action.as_deref())
         .await?;
 
     let items = logs.into_iter().map(ActivityLogResponse::from).collect();

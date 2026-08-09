@@ -1,10 +1,16 @@
 pub mod activity_log;
 pub mod conversion_job;
+pub mod excel_validator;
 pub mod image_to_pdf_converter;
 pub mod image_validator;
 pub mod login_attempt;
+pub mod pdf_compressor;
+pub mod pdf_merger;
+pub mod pdf_splitter;
+pub mod pdf_text_extractor;
 pub mod pdf_to_image_converter;
 pub mod pdf_validator;
+pub mod ppt_validator;
 pub mod storage;
 pub mod user;
 pub mod word_validator;

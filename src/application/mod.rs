@@ -1,8 +1,10 @@
 pub mod activity_log;
 pub mod auth;
 pub mod conversion;
-pub mod conversion_worker;
 pub mod error;
+pub mod file_cleanup;
+pub mod job_events;
+pub mod job_queue_worker;
 pub mod jwt;
 pub mod login_attempt;
 pub mod password;

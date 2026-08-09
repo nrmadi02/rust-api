@@ -36,12 +36,7 @@ impl PdfToImageConverter for PopplerPdfToImageConverter {
         let output_prefix = output_dir.join("page");
 
         let status = Command::new("pdftoppm")
-            .args([
-                "-png",
-                "-r",
-                self.dpi.to_string().as_str(),
-                "-cropbox",
-            ])
+            .args(["-png", "-r", self.dpi.to_string().as_str(), "-cropbox"])
             .arg(input)
             .arg(&output_prefix)
             .output()
@@ -58,11 +53,7 @@ impl PdfToImageConverter for PopplerPdfToImageConverter {
 
         let mut images: Vec<PathBuf> = std::fs::read_dir(output_dir)?
             .filter_map(|e| e.ok())
-            .filter(|e| {
-                e.path()
-                    .extension()
-                    .is_some_and(|ext| ext == "png")
-            })
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "png"))
             .map(|e| e.path())
             .collect();
 

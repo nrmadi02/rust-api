@@ -17,6 +17,8 @@ type DynError = Box<dyn std::error::Error + Send + Sync>;
 pub enum ConvertFormat {
     Docx,
     Pdf,
+    Xlsx,
+    Pptx,
 }
 
 impl ConvertFormat {
@@ -24,6 +26,8 @@ impl ConvertFormat {
         match self {
             ConvertFormat::Docx => "docx",
             ConvertFormat::Pdf => "pdf",
+            ConvertFormat::Xlsx => "xlsx",
+            ConvertFormat::Pptx => "pptx",
         }
     }
 
@@ -31,14 +35,25 @@ impl ConvertFormat {
         match self {
             ConvertFormat::Docx => Some("writer_pdf_import"),
             ConvertFormat::Pdf => None,
+            ConvertFormat::Xlsx => Some("calc_pdf_import"),
+            ConvertFormat::Pptx => Some("impress_pdf_import"),
         }
     }
 
     pub fn from_job_type(job_type: &JobType) -> Self {
         match job_type {
             JobType::PdfToWord => ConvertFormat::Docx,
-            JobType::WordToPdf | JobType::ImageToPdf => ConvertFormat::Pdf,
-            &JobType::PdfToImage => ConvertFormat::Pdf,
+            JobType::PdfToExcel => ConvertFormat::Xlsx,
+            JobType::PdfToPpt => ConvertFormat::Pptx,
+            JobType::WordToPdf
+            | JobType::ImageToPdf
+            | JobType::ExcelToPdf
+            | JobType::PptToPdf
+            | JobType::PdfToImage
+            | JobType::CompressPdf
+            | JobType::MergePdf
+            | JobType::ExtractPdfText
+            | JobType::SplitPdf => ConvertFormat::Pdf,
         }
     }
 }

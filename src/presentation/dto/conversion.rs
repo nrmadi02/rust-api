@@ -19,6 +19,55 @@ pub struct UploadImagesRequest {
     pub order: Option<String>,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(
+    title = "CompressPdfRequest",
+    description = "Multipart upload: file (PDF) + level (low|medium|high)"
+)]
+pub struct CompressPdfRequest {
+    #[schema(value_type = String, format = Binary)]
+    pub file: String,
+
+    #[schema(value_type = String, example = "medium")]
+    pub level: String,
+}
+
+#[derive(Debug, ToSchema)]
+#[schema(
+    title = "MergePdfRequest",
+    description = "Multipart upload: multiple `file` (PDF) fields + optional comma-separated `order` of 0-based indices"
+)]
+pub struct MergePdfRequest {
+    #[schema(value_type = Vec<String>, format = Binary)]
+    pub files: Vec<String>,
+
+    #[schema(value_type = Option<String>, example = "2,0,1")]
+    pub order: Option<String>,
+}
+
+#[derive(Debug, ToSchema)]
+#[schema(
+    title = "ExtractPdfTextRequest",
+    description = "Multipart upload: satu file PDF `file`"
+)]
+pub struct ExtractPdfTextRequest {
+    #[schema(value_type = String, format = Binary)]
+    pub file: String,
+}
+
+#[derive(Debug, ToSchema)]
+#[schema(
+    title = "SplitPdfRequest",
+    description = "Multipart upload: satu file PDF `file` + `ranges` (comma-separated 1-based inclusive page ranges)"
+)]
+pub struct SplitPdfRequest {
+    #[schema(value_type = String, format = Binary)]
+    pub file: String,
+
+    #[schema(value_type = String, example = "1-3,5,7-9")]
+    pub ranges: String,
+}
+
 fn deserialize_optional_job_status<'de, D>(deserializer: D) -> Result<Option<JobStatus>, D::Error>
 where
     D: Deserializer<'de>,
@@ -69,6 +118,7 @@ pub struct ConversionJobResponse {
     pub output_file: Option<String>,
     pub error_message: Option<String>,
     pub duration_ms: Option<i32>,
+    pub metadata: Option<serde_json::Value>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
@@ -87,6 +137,7 @@ impl From<ConversionJob> for ConversionJobResponse {
             output_file: job.output_file,
             error_message: job.error_message,
             duration_ms: job.duration_ms,
+            metadata: job.metadata,
             created_at: job.created_at,
             updated_at: job.updated_at,
         }

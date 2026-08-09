@@ -46,8 +46,12 @@ impl PdfValidator for LopPdfValidator {
     }
 }
 
+/// Per ISO 32000-1 §7.5.2, the `%PDF-` header may appear anywhere within the first
+/// 1024 bytes (to allow prepended binary headers). Scan that window instead of
+/// requiring it at offset 0.
 fn has_pdf_magic(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"%PDF")
+    let window = bytes.len().min(1024);
+    bytes[..window].windows(5).any(|w| w == b"%PDF-")
 }
 
 fn inspect_pdf(bytes: &[u8]) -> Result<PdfInfo, lopdf::Error> {
@@ -64,7 +68,7 @@ fn inspect_pdf(bytes: &[u8]) -> Result<PdfInfo, lopdf::Error> {
 mod tests {
     use super::*;
     use crate::domain::pdf_validator::PdfValidationError;
-    use lopdf::{dictionary, Document, Object};
+    use lopdf::{Document, Object, dictionary};
 
     fn minimal_pdf() -> Vec<u8> {
         let mut doc = Document::with_version("1.5");
@@ -114,5 +118,24 @@ mod tests {
             .validate(b"%PDF-1.4\nbroken")
             .expect_err("corrupt pdf should fail");
         assert_eq!(err, PdfValidationError::CorruptOrUnreadable);
+    }
+
+    #[test]
+    fn accepts_pdf_with_prepended_header() {
+        // ISO 32000-1 §7.5.2 permits %PDF- within the first 1024 bytes.
+        // Some scanners/fax prepend binary headers before the PDF signature.
+        let pdf = minimal_pdf();
+        // Prepend < 1024 bytes of garbage, then the real PDF.
+        let mut prepended = vec![0u8; 256];
+        prepended.extend_from_slice(&pdf);
+        // The header check should scan the window and find %PDF-.
+        assert!(has_pdf_magic(&prepended), "should detect %PDF- in window");
+    }
+
+    #[test]
+    fn rejects_pdf_header_beyond_1024_bytes() {
+        let bytes = vec![0u8; 2000]; // %PDF- header would be past the 1024 window
+        // has_pdf_magic only scans the first 1024 bytes; a signature at offset 2000 is missed.
+        assert!(!has_pdf_magic(&bytes), "magic beyond window should not be detected");
     }
 }

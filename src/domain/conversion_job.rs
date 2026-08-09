@@ -13,33 +13,68 @@ pub enum JobType {
     WordToPdf,
     ImageToPdf,
     PdfToImage,
+    PdfToExcel,
+    ExcelToPdf,
+    PptToPdf,
+    PdfToPpt,
+    CompressPdf,
+    MergePdf,
+    ExtractPdfText,
+    SplitPdf,
 }
 
 impl JobType {
     pub fn output_extension(&self) -> &str {
         match self {
             JobType::PdfToWord => "docx",
-            JobType::WordToPdf | JobType::ImageToPdf => "pdf",
-            JobType::PdfToImage => "zip",
+            JobType::WordToPdf | JobType::ImageToPdf | JobType::CompressPdf | JobType::MergePdf => {
+                "pdf"
+            }
+            JobType::ExtractPdfText => "txt",
+            JobType::PdfToImage | JobType::SplitPdf => "zip",
+            JobType::PdfToExcel => "xlsx",
+            JobType::ExcelToPdf | JobType::PptToPdf => "pdf",
+            JobType::PdfToPpt => "pptx",
         }
     }
 
     pub fn is_valid_input(&self, extension: &str) -> bool {
         match self {
-            JobType::PdfToWord | JobType::PdfToImage => extension.eq_ignore_ascii_case("pdf"),
+            JobType::PdfToWord
+            | JobType::PdfToImage
+            | JobType::PdfToExcel
+            | JobType::PdfToPpt
+            | JobType::CompressPdf
+            | JobType::MergePdf
+            | JobType::ExtractPdfText
+            | JobType::SplitPdf => extension.eq_ignore_ascii_case("pdf"),
             JobType::WordToPdf => matches!(extension.to_lowercase().as_str(), "doc" | "docx"),
-            JobType::ImageToPdf => matches!(
-                extension.to_lowercase().as_str(),
-                "jpg" | "jpeg" | "png"
-            ),
+            JobType::ImageToPdf => {
+                matches!(extension.to_lowercase().as_str(), "jpg" | "jpeg" | "png")
+            }
+            JobType::ExcelToPdf => {
+                matches!(extension.to_lowercase().as_str(), "xls" | "xlsx")
+            }
+            JobType::PptToPdf => {
+                matches!(extension.to_lowercase().as_str(), "ppt" | "pptx")
+            }
         }
     }
 
     pub fn default_input_extension(&self) -> &str {
         match self {
-            JobType::PdfToWord | JobType::PdfToImage => "pdf",
+            JobType::PdfToWord
+            | JobType::PdfToImage
+            | JobType::PdfToExcel
+            | JobType::PdfToPpt
+            | JobType::CompressPdf
+            | JobType::MergePdf
+            | JobType::ExtractPdfText
+            | JobType::SplitPdf => "pdf",
             JobType::WordToPdf => "docx",
             JobType::ImageToPdf => "jpg",
+            JobType::ExcelToPdf => "xlsx",
+            JobType::PptToPdf => "pptx",
         }
     }
 }
@@ -89,6 +124,7 @@ pub struct ConversionJob {
     pub output_file: Option<String>,
     pub error_message: Option<String>,
     pub duration_ms: Option<i32>,
+    pub metadata: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -105,6 +141,7 @@ impl ConversionJob {
             output_file: None,
             error_message: None,
             duration_ms: None,
+            metadata: None,
             created_at: now,
             updated_at: now,
         }
@@ -121,6 +158,7 @@ impl ConversionJob {
             output_file: None,
             error_message: None,
             duration_ms: None,
+            metadata: None,
             created_at: now,
             updated_at: now,
         }
@@ -187,6 +225,10 @@ pub trait ConversionJobRepository: Send + Sync {
         duration_ms: Option<i32>,
     ) -> Result<ConversionJob, DynError>;
     async fn delete_draft(&self, id: Uuid) -> Result<(), DynError>;
+
+    /// Claim satu job berstatus Queued secara atomic (FOR UPDATE SKIP LOCKED).
+    /// Mengubah status ke Processing dalam transaksi yang sama. Return None kalau antrian kosong.
+    async fn claim_next_queued(&self) -> Result<Option<ConversionJob>, DynError>;
 }
 
 #[async_trait::async_trait]
