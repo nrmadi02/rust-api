@@ -7,11 +7,18 @@ fn openapi_documents_all_conversion_and_activity_endpoints() {
     let paths: Vec<String> = doc.paths.paths.keys().cloned().collect();
 
     let expected = [
+        "/",
+        "/openapi.json",
         "/api/v1/convert/pdf-to-word",
         "/api/v1/convert/jobs",
         "/api/v1/convert/jobs/{id}",
         "/api/v1/convert/jobs/{id}/confirm",
         "/api/v1/convert/jobs/{id}/download",
+        "/api/v1/convert/jobs/{id}/events",
+        "/api/v1/tools/compress-pdf",
+        "/api/v1/tools/merge-pdf",
+        "/api/v1/tools/pdf-extract-text",
+        "/api/v1/tools/split-pdf",
         "/api/v1/me/activity-logs",
     ];
 

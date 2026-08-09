@@ -11,10 +11,18 @@ use task_tools::domain::activity_log::{ActivityLog, ActivityLogRepository};
 use task_tools::domain::conversion_job::{
     ConversionJob, ConversionJobRepository, JobStatus, JobType, UnoConverter,
 };
+use task_tools::domain::excel_validator::{
+    ExcelFormat, ExcelInfo, ExcelValidationError, ExcelValidator,
+};
 use task_tools::domain::image_to_pdf_converter::ImageToPdfConverter;
 use task_tools::domain::image_validator::{ImageInfo, ImageValidationError, ImageValidator};
+use task_tools::domain::pdf_compressor::{CompressionLevel, PdfCompressor};
+use task_tools::domain::pdf_merger::PdfMerger;
+use task_tools::domain::pdf_splitter::{PageRange, PdfSplitter, SplitPdfPart};
+use task_tools::domain::pdf_text_extractor::{ExtractedPdfText, PdfTextExtractor};
 use task_tools::domain::pdf_to_image_converter::PdfToImageConverter;
 use task_tools::domain::pdf_validator::{PdfInfo, PdfValidationError, PdfValidator};
+use task_tools::domain::ppt_validator::{PptFormat, PptInfo, PptValidationError, PptValidator};
 use task_tools::domain::storage::{StorageError, StorageRepository, StorageResult, StoredPaths};
 use task_tools::domain::word_validator::{
     WordFormat, WordInfo, WordValidationError, WordValidator,
@@ -118,6 +126,24 @@ impl ConversionJobRepository for MockJobRepo {
         state.jobs.remove(&id);
         Ok(())
     }
+
+    async fn claim_next_queued(&self) -> Result<Option<ConversionJob>, DynError> {
+        let mut state = self.inner.lock().await;
+        let mut queued: Vec<Uuid> = state
+            .jobs
+            .iter()
+            .filter(|(_, j)| j.status == JobStatus::Queued)
+            .map(|(id, _)| *id)
+            .collect();
+        queued.sort();
+        let id = queued.into_iter().next();
+        let Some(id) = id else {
+            return Ok(None);
+        };
+        let job = state.jobs.get_mut(&id).expect("queued job exists");
+        job.status = JobStatus::Processing;
+        Ok(Some(job.clone()))
+    }
 }
 
 #[derive(Default)]
@@ -195,6 +221,46 @@ impl WordValidator for MockWordValidator {
     }
 }
 
+pub struct MockExcelValidator;
+
+impl ExcelValidator for MockExcelValidator {
+    fn validate(&self, bytes: &[u8], extension: &str) -> Result<ExcelInfo, ExcelValidationError> {
+        let ext = extension.to_lowercase();
+        if !matches!(ext.as_str(), "xls" | "xlsx") {
+            return Err(ExcelValidationError::InvalidFormat);
+        }
+        let format = match extension.to_lowercase().as_str() {
+            "xlsx" => ExcelFormat::Xlsx,
+            "xls" => ExcelFormat::Xls,
+            _ => return Err(ExcelValidationError::InvalidFormat),
+        };
+        Ok(ExcelInfo {
+            file_size_bytes: bytes.len() as u64,
+            file_format: format,
+        })
+    }
+}
+
+pub struct MockPptValidator;
+
+impl PptValidator for MockPptValidator {
+    fn validate(&self, bytes: &[u8], extension: &str) -> Result<PptInfo, PptValidationError> {
+        let ext = extension.to_lowercase();
+        if !matches!(ext.as_str(), "ppt" | "pptx") {
+            return Err(PptValidationError::InvalidFormat);
+        }
+        let format = match extension.to_lowercase().as_str() {
+            "pptx" => PptFormat::Pptx,
+            "ppt" => PptFormat::Ppt,
+            _ => return Err(PptValidationError::InvalidFormat),
+        };
+        Ok(PptInfo {
+            file_size_bytes: bytes.len() as u64,
+            file_format: format,
+        })
+    }
+}
+
 pub struct MockImageValidator;
 
 impl ImageValidator for MockImageValidator {
@@ -234,6 +300,72 @@ impl PdfToImageConverter for MockPdfToImageConverter {
         let page = output_dir.join("page-1.png");
         std::fs::write(&page, b"mock-png-data")?;
         Ok(vec![page])
+    }
+}
+
+pub struct MockPdfCompressor;
+
+#[async_trait]
+impl PdfCompressor for MockPdfCompressor {
+    async fn compress(&self, input: &[u8], _level: CompressionLevel) -> Result<Vec<u8>, DynError> {
+        let mut output = b"%PDF-1.4\n%mock-compressed\n".to_vec();
+        output.extend_from_slice(input);
+        Ok(output)
+    }
+}
+
+pub struct MockUnavailableCompressor;
+
+#[async_trait]
+impl PdfCompressor for MockUnavailableCompressor {
+    async fn compress(&self, _input: &[u8], _level: CompressionLevel) -> Result<Vec<u8>, DynError> {
+        Err(task_tools::infrastructure::ghostscript_client::CompressError::Unavailable.into())
+    }
+}
+
+pub struct MockPdfMerger;
+
+impl PdfMerger for MockPdfMerger {
+    fn merge(&self, inputs: &[&[u8]]) -> Result<Vec<u8>, DynError> {
+        if inputs.is_empty() {
+            return Err("no inputs".into());
+        }
+        let mut output = b"%PDF-1.4\n%mock-merged\n".to_vec();
+        for input in inputs {
+            output.extend_from_slice(input);
+        }
+        Ok(output)
+    }
+}
+
+pub struct MockPdfTextExtractor;
+
+impl PdfTextExtractor for MockPdfTextExtractor {
+    fn extract(&self, input: &[u8]) -> Result<ExtractedPdfText, DynError> {
+        Ok(ExtractedPdfText {
+            text: format!("%mock-extracted%\n{}", String::from_utf8_lossy(input)),
+            page_count: 1,
+        })
+    }
+}
+
+pub struct MockPdfSplitter;
+
+impl PdfSplitter for MockPdfSplitter {
+    fn split(&self, input: &[u8], ranges: &[PageRange]) -> Result<Vec<SplitPdfPart>, DynError> {
+        Ok(ranges
+            .iter()
+            .map(|range| SplitPdfPart {
+                range: *range,
+                bytes: format!(
+                    "%PDF-1.4\n%mock-part-{}-{}\n{}",
+                    range.start,
+                    range.end,
+                    String::from_utf8_lossy(input)
+                )
+                .into_bytes(),
+            })
+            .collect())
     }
 }
 
@@ -317,6 +449,30 @@ impl StorageRepository for MockStorage {
         Ok(())
     }
 
+    fn pdf_dir_relative_path(&self, user_id: Uuid, job_id: Uuid) -> String {
+        format!("uploads/{}/{}/pdfs/", user_id, job_id)
+    }
+
+    async fn save_pdf_input(
+        &self,
+        user_id: Uuid,
+        job_id: Uuid,
+        index: usize,
+        data: &[u8],
+    ) -> StorageResult<()> {
+        let dir = self
+            .base_path
+            .join(self.pdf_dir_relative_path(user_id, job_id));
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|e| StorageError::Io(e.to_string()))?;
+        let path = dir.join(format!("input_{:03}.pdf", index));
+        tokio::fs::write(&path, data)
+            .await
+            .map_err(|e| StorageError::Io(e.to_string()))?;
+        Ok(())
+    }
+
     async fn save_output(
         &self,
         job_id: Uuid,
@@ -358,6 +514,28 @@ impl StorageRepository for MockStorage {
         tokio::fs::read(output)
             .await
             .map_err(|_| StorageError::NotFound)
+    }
+
+    async fn read_pdf_inputs(&self, user_id: Uuid, job_id: Uuid) -> StorageResult<Vec<Vec<u8>>> {
+        let dir = self
+            .base_path
+            .join(self.pdf_dir_relative_path(user_id, job_id));
+        let mut entries: Vec<_> = std::fs::read_dir(&dir)
+            .map_err(|e| StorageError::Io(e.to_string()))?
+            .filter_map(|e| e.ok())
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        let mut inputs = Vec::new();
+        for entry in entries {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "pdf") {
+                let data = tokio::fs::read(&path)
+                    .await
+                    .map_err(|e| StorageError::Io(e.to_string()))?;
+                inputs.push(data);
+            }
+        }
+        Ok(inputs)
     }
 
     async fn delete_job_files(&self, user_id: Uuid, job_id: Uuid) -> StorageResult<()> {
@@ -403,6 +581,14 @@ impl StorageRepository for MockStorage {
             .await
             .map_err(|_| StorageError::NotFound)
     }
+
+    async fn presigned_download_url(
+        &self,
+        _key: &str,
+        _ttl_secs: u64,
+    ) -> StorageResult<Option<String>> {
+        Ok(None)
+    }
 }
 
 pub struct MockUnoConverter;
@@ -429,6 +615,53 @@ pub fn conversion_service(
     storage: Arc<MockStorage>,
     base_path: PathBuf,
 ) -> task_tools::application::conversion::ConversionService {
+    conversion_service_with_pdf_validator(
+        job_repo,
+        activity_log_repo,
+        storage,
+        base_path,
+        Arc::new(MockPdfValidator::default_info()),
+    )
+}
+
+pub fn conversion_service_with_pdf_validator(
+    job_repo: Arc<MockJobRepo>,
+    activity_log_repo: Arc<MockActivityLogRepo>,
+    storage: Arc<MockStorage>,
+    base_path: PathBuf,
+    pdf_validator: Arc<dyn PdfValidator>,
+) -> task_tools::application::conversion::ConversionService {
+    task_tools::application::conversion::ConversionService::new(
+        job_repo,
+        activity_log_repo,
+        storage,
+        task_tools::application::conversion::FileValidators {
+            pdf: pdf_validator,
+            word: Arc::new(MockWordValidator),
+            image: Arc::new(MockImageValidator),
+            excel: Arc::new(MockExcelValidator),
+            ppt: Arc::new(MockPptValidator),
+        },
+        task_tools::application::conversion::Converters {
+            uno: Arc::new(MockUnoConverter),
+            image_to_pdf: Arc::new(MockImageToPdfConverter),
+            pdf_to_image: Arc::new(MockPdfToImageConverter),
+            pdf_compressor: Arc::new(MockPdfCompressor),
+            pdf_merger: Arc::new(MockPdfMerger),
+            pdf_text_extractor: Arc::new(MockPdfTextExtractor),
+            pdf_splitter: Arc::new(MockPdfSplitter),
+        },
+        base_path,
+    )
+}
+
+pub fn conversion_service_with_compressor(
+    job_repo: Arc<MockJobRepo>,
+    activity_log_repo: Arc<MockActivityLogRepo>,
+    storage: Arc<MockStorage>,
+    base_path: PathBuf,
+    pdf_compressor: Arc<dyn PdfCompressor>,
+) -> task_tools::application::conversion::ConversionService {
     task_tools::application::conversion::ConversionService::new(
         job_repo,
         activity_log_repo,
@@ -437,11 +670,17 @@ pub fn conversion_service(
             pdf: Arc::new(MockPdfValidator::default_info()),
             word: Arc::new(MockWordValidator),
             image: Arc::new(MockImageValidator),
+            excel: Arc::new(MockExcelValidator),
+            ppt: Arc::new(MockPptValidator),
         },
         task_tools::application::conversion::Converters {
             uno: Arc::new(MockUnoConverter),
             image_to_pdf: Arc::new(MockImageToPdfConverter),
             pdf_to_image: Arc::new(MockPdfToImageConverter),
+            pdf_compressor,
+            pdf_merger: Arc::new(MockPdfMerger),
+            pdf_text_extractor: Arc::new(MockPdfTextExtractor),
+            pdf_splitter: Arc::new(MockPdfSplitter),
         },
         base_path,
     )

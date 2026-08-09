@@ -1,5 +1,5 @@
 use lopdf::content::{Content, Operation};
-use lopdf::{dictionary, Document, Object, Stream};
+use lopdf::{Document, Object, Stream, dictionary};
 
 pub fn minimal_valid_pdf() -> Vec<u8> {
     create_pdf_with_pages(1)
@@ -26,10 +26,7 @@ pub fn create_pdf_with_pages(page_count: usize) -> Vec<u8> {
                 Operation::new("BT", vec![]),
                 Operation::new("Tf", vec!["F1".into(), 12.into()]),
                 Operation::new("Td", vec![50.into(), 750.into()]),
-                Operation::new(
-                    "Tj",
-                    vec![Object::string_literal(format!("page-{index}"))],
-                ),
+                Operation::new("Tj", vec![Object::string_literal(format!("page-{index}"))]),
                 Operation::new("ET", vec![]),
             ],
         };
@@ -82,23 +79,180 @@ pub fn corrupt_pdf_bytes() -> Vec<u8> {
     b"%PDF-1.4\nthis structure is intentionally broken".to_vec()
 }
 
+pub fn minimal_valid_xlsx() -> Vec<u8> {
+    minimal_office_zip("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml")
+}
+
+pub fn minimal_valid_pptx() -> Vec<u8> {
+    minimal_office_zip(
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+    )
+}
+
+fn minimal_office_zip(content_type: &str) -> Vec<u8> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut buffer = Vec::new();
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buffer));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+
+    writer
+        .start_file("[Content_Types].xml", options)
+        .expect("start content types");
+    writer
+        .write_all(
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+                 <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+                 <Default Extension=\"xml\" ContentType=\"{content_type}\"/>\
+                 </Types>"
+            )
+            .as_bytes(),
+        )
+        .expect("write content types");
+
+    writer.finish().expect("finish zip");
+    buffer
+}
+
 pub fn multipart_pdf_body(filename: &str, pdf_bytes: &[u8]) -> (String, Vec<u8>) {
     let boundary = "----task-tools-test-boundary";
     let mut body = Vec::new();
 
     body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
     body.extend_from_slice(
-        format!(
-            "Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n"
-        )
-        .as_bytes(),
+        format!("Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n")
+            .as_bytes(),
     );
     body.extend_from_slice(b"Content-Type: application/pdf\r\n\r\n");
     body.extend_from_slice(pdf_bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
-    (
-        format!("multipart/form-data; boundary={boundary}"),
-        body,
-    )
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+pub fn multipart_extract_pdf_text_body(filename: &str, pdf_bytes: &[u8]) -> (String, Vec<u8>) {
+    multipart_pdf_body(filename, pdf_bytes)
+}
+
+pub fn multipart_compress_pdf_body(
+    filename: &str,
+    pdf_bytes: &[u8],
+    level: &str,
+) -> (String, Vec<u8>) {
+    let boundary = "----task-tools-test-boundary";
+    let mut body = Vec::new();
+
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        format!("Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(b"Content-Type: application/pdf\r\n\r\n");
+    body.extend_from_slice(pdf_bytes);
+    body.extend_from_slice(b"\r\n");
+
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(b"Content-Disposition: form-data; name=\"level\"\r\n\r\n");
+    body.extend_from_slice(level.as_bytes());
+    body.extend_from_slice(b"\r\n");
+
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+pub fn multipart_split_pdf_body(
+    filename: &str,
+    pdf_bytes: &[u8],
+    ranges: &str,
+) -> (String, Vec<u8>) {
+    let boundary = "----task-tools-test-boundary";
+    let mut body = Vec::new();
+
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        format!("Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(b"Content-Type: application/pdf\r\n\r\n");
+    body.extend_from_slice(pdf_bytes);
+    body.extend_from_slice(b"\r\n");
+
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(b"Content-Disposition: form-data; name=\"ranges\"\r\n\r\n");
+    body.extend_from_slice(ranges.as_bytes());
+    body.extend_from_slice(b"\r\n");
+
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+pub fn multipart_xlsx_body(filename: &str, xlsx_bytes: &[u8]) -> (String, Vec<u8>) {
+    let boundary = "----task-tools-test-boundary";
+    let mut body = Vec::new();
+
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        format!("Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(
+        b"Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n",
+    );
+    body.extend_from_slice(xlsx_bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+pub fn multipart_pptx_body(filename: &str, pptx_bytes: &[u8]) -> (String, Vec<u8>) {
+    let boundary = "----task-tools-test-boundary";
+    let mut body = Vec::new();
+
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        format!("Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(
+        b"Content-Type: application/vnd.openxmlformats-officedocument.presentationml.presentation\r\n\r\n",
+    );
+    body.extend_from_slice(pptx_bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+pub fn multipart_merge_pdf_body(
+    filenames: &[&str],
+    pdf_bytes_list: &[&[u8]],
+    order: Option<&str>,
+) -> (String, Vec<u8>) {
+    let boundary = "----task-tools-test-boundary";
+    let mut body = Vec::new();
+
+    for (filename, pdf_bytes) in filenames.iter().zip(pdf_bytes_list.iter()) {
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        body.extend_from_slice(
+            format!("Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n")
+                .as_bytes(),
+        );
+        body.extend_from_slice(b"Content-Type: application/pdf\r\n\r\n");
+        body.extend_from_slice(pdf_bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+
+    if let Some(order) = order {
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        body.extend_from_slice(b"Content-Disposition: form-data; name=\"order\"\r\n\r\n");
+        body.extend_from_slice(order.as_bytes());
+        body.extend_from_slice(b"\r\n");
+    }
+
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+
+    (format!("multipart/form-data; boundary={boundary}"), body)
 }
