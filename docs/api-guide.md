@@ -119,16 +119,20 @@ export TOKEN="eyJ..."
                                                                  │
                     ┌──────────────┐    ┌─────────────┐          ▼
                     │ Download     │◀───│ Done        │◀─── Processing
-                    │ .docx        │    │ (polling)   │     (background)
+                    │ .docx        │    │ (poll/SSE)  │     (JobQueueWorker)
                     └──────────────┘    └─────────────┘
 ```
 
 1. **Upload** — file disimpan, job dibuat dengan status `draft`
-2. **Confirm** — user memulai konversi; status → `queued` → `processing`
-3. **Poll status** — cek `GET /jobs/:id` sampai `done` atau `failed`
+2. **Confirm** — user memulai konversi; status → `queued`; worker (SKIP LOCKED) meng-claim → `processing`
+3. **Poll status** — `GET /jobs/:id` **atau subscribe SSE** `GET /jobs/:id/events` sampai `done` / `failed`
 4. **Download** — ambil file `.docx` saat status `done`
 
 User bisa **hapus draft** (`DELETE /jobs/:id`) sebelum konfirmasi.
+
+> **SSE**: `GET /api/v1/convert/jobs/{id}/events` mengembalikan `text/event-stream`.
+> Server meng-replay status terakhir dari DB saat koneksi, lalu forward event
+> `processing` / `done` / `failed` secara real-time, dan menutup stream setelah status terminal.
 
 ---
 
@@ -303,6 +307,72 @@ curl -X DELETE "http://127.0.0.1:8888/api/v1/convert/jobs/$JOB_ID" \
 ```
 
 Hanya job berstatus `draft` yang bisa dihapus. File upload ikut dihapus dari storage.
+
+---
+
+### 7. Subscribe SSE Status
+
+```http
+GET /api/v1/convert/jobs/{id}/events
+Authorization: Bearer <token>
+Accept: text/event-stream
+```
+
+```bash
+curl -N "http://127.0.0.1:8888/api/v1/convert/jobs/$JOB_ID/events" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Server meng-replay status terakhir dari DB sebagai event pertama, lalu forward event
+real-time sampai job `done` / `failed` (stream ditutup). Contoh:
+
+```
+event: status
+data: {"job_id":"...","status":"processing",...}
+
+event: status
+data: {"job_id":"...","status":"done","duration_ms":1234,...}
+
+event: end
+data: stream closed
+```
+
+---
+
+## PDF Tools (Compress / Merge / Extract Text / Split)
+
+**Breaking change (MVP 4):** keempat endpoint tools kini **async** dan mengikuti lifecycle
+yang sama dengan konversi lain — upload → `202 { job_id, status: draft }` → confirm →
+SSE/poll → download. Response **tidak lagi** berisi statistik inline (size/ratio/page_count);
+parameternya disimpan di `job.metadata` dan hasilnya diambil via `GET /jobs/{id}/download`
+setelah `done`.
+
+| Endpoint | Param | Metadata |
+|----------|-------|----------|
+| `POST /api/v1/tools/compress-pdf` | `file`, `level` (low/medium/high) | `{ "level": "medium" }` |
+| `POST /api/v1/tools/merge-pdf` | `file` (berulang), `order` (opsional) | `{ "order": [2,0,1] }` (jika ada) |
+| `POST /api/v1/tools/pdf-extract-text` | `file` | — |
+| `POST /api/v1/tools/split-pdf` | `file`, `ranges` | `{ "ranges": "1-3,5,7-9" }` |
+
+Contoh compress:
+
+```bash
+curl -X POST http://127.0.0.1:8888/api/v1/tools/compress-pdf \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@/path/to/document.pdf" \
+  -F "level=medium"
+```
+
+```json
+{
+  "success": true,
+  "message": "PDF accepted and compression job created",
+  "data": { "id": "...", "job_type": "compress_pdf", "status": "draft", ... }
+}
+```
+
+Kemudian confirm (`POST /jobs/{id}/confirm`), tunggu `done` (SSE atau poll), lalu
+download via `GET /jobs/{id}/download`.
 
 ---
 

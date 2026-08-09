@@ -2,15 +2,15 @@
 
 > **Project**: File Conversion & Processing API (PDF ↔ Word, Image ↔ PDF, Compress, Merge, dll.)
 > **Stack**: Rust · Axum · PostgreSQL · SQLx · JWT
-> **Last Updated**: 2026-05-31
+> **Last Updated**: 2026-08-08
 
 ---
 
 ## 🏗️ Project Roadmap Overview
 
 ```
-✅ Auth Group      → MVP 1 (PDF→Word) → MVP 2 (More Conversions)
-                  → MVP 3 (Advanced Tools) → MVP 4 (Polish & Scale)
+✅ Auth Group      → ✅ MVP 1 (PDF→Word) → ✅ MVP 2 (More Conversions)
+                  → 🔨 MVP 3 (Advanced Tools — Compress PDF ✅) → MVP 4 (Polish & Scale)
 ```
 
 ---
@@ -272,32 +272,56 @@
 - **PDF → Image** (`POST /api/v1/convert/pdf-to-image`)  ✅ SELESAI
   - Ekstrak setiap halaman PDF menjadi file gambar (`.png` / `.jpg`)
   - Return sebagai ZIP atau individual files
-- **Extend `ConversionJob.job_type`** — tambah varian enum baru
-- **Unit & integration test** untuk setiap format baru
-- **Update OpenAPI docs**
+- **Extend `ConversionJob.job_type`** — tambah varian enum baru ✅ SELESAI
+- **Unit & integration test** untuk setiap format baru ✅ SELESAI
+- **Update OpenAPI docs** ✅ SELESAI
 
 ---
 
-## 🔜 MVP 3 — PDF Tools
+## 🔨 MVP 3 — PDF Tools ✅ SELESAI
 
 > **Goal**: Fitur manipulasi PDF yang sering dibutuhkan.
 
-- **Compress PDF** (`POST /api/v1/tools/compress-pdf`)
+- **Compress PDF** (`POST /api/v1/tools/compress-pdf`) ✅ SELESAI
   - Kurangi ukuran file PDF
   - Pilihan level kompresi (low, medium, high)
   - Return info: ukuran sebelum vs sesudah
-- **Merge PDF** (`POST /api/v1/tools/merge-pdf`)
-  - Upload beberapa file PDF
-  - Tentukan urutan halaman
-  - Hasilkan satu PDF gabungan
-- **Split PDF** (`POST /api/v1/tools/split-pdf`)
-  - Pisah PDF berdasarkan range halaman
-  - Return ZIP berisi file-file hasil split
-- **PDF → Text Extract** (`POST /api/v1/tools/pdf-extract-text`)
+  - Engine: Ghostscript subprocess (stdin → stdout, no temp files)
+  - Level mapping: low → `/printer` (300 DPI), medium → `/ebook` (150 DPI), high → `/screen` (72 DPI)
+  - Synchronous: upload → compress → save → return dalam satu request
+  - Download via existing `GET /api/v1/convert/jobs/{id}/download`
+  - Config: `GS_BINARY_PATH` (default: `gs`), `GS_TIMEOUT_SECS` (default: `60`)
+  - Orchestration: Coordinator GLM-5.2 + Explorer Cursor Composer 2.5 Fast + Executor OMP/Grok-4.5
+- **Merge PDF** (`POST /api/v1/tools/merge-pdf`) ✅ SELESAI
+  - Upload beberapa file PDF (multipart field `file` berulang)
+  - Optional field `order` (indeks 0-based, comma-separated) untuk urutan file
+  - Hasilkan satu PDF gabungan via `lopdf` (pure Rust, no new deps)
+  - Synchronous: validate → save inputs → merge → job `Done` → download_url
+  - Response: job_id, file_count, total_pages, input_size_bytes, merged_size_bytes, download_url
+  - Storage: `uploads/{user_id}/{job_id}/pdfs/input_{seq:03}.pdf` + `outputs/{job_id}/output.pdf`
+  - Spec: `docs/spec-merge-pdf.md` · Findings: `docs/explorer-findings-merge-pdf.md`
+  - Orchestration: Coordinator OMP/Grok + Explorer Cursor Composer 2.5 Fast + Executor Droid custom:9Router-0 (clinepass/deepseek-v4-flash High, skill:spec-driven-development)
+- **Split PDF** (`POST /api/v1/tools/split-pdf`) ✅ SELESAI
+  - Pisah PDF berdasarkan range halaman (`ranges` comma-separated 1-based inclusive)
+  - Return ZIP berisi file-file hasil split (satu PDF per range segment)
+  - Engine: `lopdf` pure Rust (`delete_pages` + `prune_objects` + `renumber_objects`)
+  - Synchronous: validate → save input → split → pack ZIP → job `Done` → download_url
+  - Response: job_id, page_count, part_count, input_size_bytes, zip_size_bytes, ranges, download_url
+  - Storage: `uploads/{user_id}/{job_id}/input.pdf` + `outputs/{job_id}/output.zip`
+  - Download via existing `GET /api/v1/convert/jobs/{id}/download` → `application/zip`
+  - Spec: `docs/spec-split-pdf.md` · Findings: `docs/explorer-findings-split-pdf.md`
+- **PDF → Text Extract** (`POST /api/v1/tools/pdf-extract-text`) ✅ SELESAI
   - Ekstrak teks mentah dari PDF
   - Berguna untuk indexing / OCR pipeline
-- **Unit & integration test**
-- **Update OpenAPI docs**
+  - Engine: `lopdf` pure Rust (`Document::extract_text`)
+  - Synchronous: validate → save input → extract → save `.txt` → job `Done` → download_url
+  - Response: job_id, page_count, char_count, byte_count, download_url, text_preview (opsional, cap 4096)
+  - Storage: `uploads/{user_id}/{job_id}/input.pdf` + `outputs/{job_id}/output.txt`
+  - Download via existing `GET /api/v1/convert/jobs/{id}/download` → `text/plain`
+  - Spec: `docs/spec-pdf-extract-text.md` · Findings: `docs/explorer-findings-pdf-extract-text.md`
+  - Orchestration: Coordinator OMP/Grok + Explorer Cursor Composer 2.5 Fast + Executor Droid custom:9Router-0 (deepseek-v4-flash Max, skill:spec-driven-development)
+- **Unit & integration test** ✅ SELESAI — Compress + Merge + Extract + Split covered. Library unit tests: 50 pass. Use-case (`conversion_use_cases`): 28 pass (incl. compress happy/non-pdf/download/503 + merge download). Integration (`api_integration`): 28 pass (incl. compress 401/happy+download/400s, split invalid ranges, merge empty files, extract corrupt PDF; DB-dependent tests skip without `DATABASE_URL`, compress happy-path skips without Ghostscript). OpenAPI: 2 pass (4 MVP3 tool paths registered).
+- **Update OpenAPI docs** ✅ SELESAI — endpoint + DTOs terdaftar di `/scalar`
 
 ---
 
@@ -305,15 +329,30 @@
 
 > **Goal**: Siapkan untuk production — performa, keamanan, dan UX developer.
 
-- **Async Job Queue**
-  - Pindahkan proses konversi ke background task (tokio task / message queue)
-  - WebSocket atau polling endpoint untuk real-time status update
-- **File Cleanup**
-  - Scheduled job hapus file lama (> 24 jam setelah download)
-  - Hapus Draft yang belum dikonfirmasi > 1 jam
-- **Storage Cloud**
-  - Integrasi S3-compatible storage (AWS S3 / MinIO)
-  - Presigned URL untuk download
+- **Async Job Queue + SSE Status Update** ✅ SELESAI
+  - Semua 12 `JobType` disatukan ke lifecycle seragam `Draft → Queued → Processing → Done/Failed`
+  - Worker background `JobQueueWorker` mempoll `conversion_jobs` via PostgreSQL `FOR UPDATE SKIP LOCKED` (persisten saat restart)
+  - Stale-job reclamation (startup + periodik 60s, threshold 120s) — reset job `processing` yang stuck kembali ke `queued`
+  - SSE endpoint `GET /api/v1/convert/jobs/{id}/events` — replay status terakhir dari DB lalu forward event real-time via `tokio::sync::broadcast` keyed by job_id
+  - Kolom `conversion_jobs.metadata JSONB` untuk parameter job (compress level, merge order, split ranges)
+  - **Breaking change**: 4 endpoint tools (`compress-pdf`, `merge-pdf`, `pdf-extract-text`, `split-pdf`) berubah dari `200` inline-result menjadi `202 { job_id, status: draft }` + confirm + SSE — lihat `docs/api-guide.md`
+  - Config baru: `WORKER_POLL_INTERVAL_MS` (1000), `WORKER_STALE_JOB_THRESHOLD_SECS` (120), `WORKER_CONCURRENCY` (1)
+  - Deps baru (disetujui ADR-0003): `futures-util`, `tokio-stream`, `async-stream`
+  - Spec: `docs/spec-async-job-queue.md` · Findings: `docs/explorer-findings-async-job-queue.md` · ADR: `docs/adr/0003-job-queue-and-sse-status-update.md`
+- **File Cleanup** ✅ SELESAI
+  - Scheduled job hapus file lama (> 24 jam setelah download) & Draft stale (> 1 jam)
+  - `FileCleanupTask` background loop (`src/application/file_cleanup.rs`) — query `conversion_jobs` by `updated_at` + `status`, hapus storage + row
+  - Config: `FILE_TTL_HOURS` (24), `DRAFT_TTL_HOURS` (1), `CLEANUP_INTERVAL_SECS` (3600)
+  - Spawn di `src/lib.rs` saat startup (tokio::spawn + interval loop)
+- **Storage Cloud** ✅ SELESAI
+  - Integrasi S3-compatible storage (AWS S3 / MinIO / RustFS) via `aws-sdk-s3`
+  - `S3StorageRepository` (`src/infrastructure/s3_storage_repository.rs`) — impl `StorageRepository` trait, Opsi B (PathBuf holds S3 object key)
+  - Presigned URL untuk download — `presigned_download_url()` trait method + `S3_PRESIGN_TTL_SECS` config
+  - Hybrid download: handler coba presigned URL (S3) → fallback proxy stream (local) via `Redirect::temporary`
+  - `S3_PUBLIC_URL` untuk rewrite endpoint ke CDN/reverse-proxy
+  - Config: `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET`, `S3_PUBLIC_URL`, `S3_PRESIGN_TTL_SECS`
+  - Spec: `docs/spec-file-cleanup-and-s3-storage.md` · Findings: `docs/explorer-findings-file-cleanup-and-s3-storage.md` · ADR: `docs/adr/0004-`, `docs/adr/0005-`
+  - Orchestration: Coordinator GLM-5.2 + Explorer Cursor Composer 2.5 Fast + Executor Droid (deepseek-v4-flash Max, skill:spec-driven-development) — coordinator fallback fix setelah executor corrupt file
 - **Usage Quota per User**
   - Batasi jumlah konversi per hari / bulan
   - Endpoint `GET /api/v1/me/quota` untuk cek sisa kuota
@@ -343,9 +382,9 @@
 | **Dev Setup**       | ✅ `podman run task-tools-unoserver:latest` port 2003           |
 | **Prod Setup**      | `unoserver` di container Linux (sama, behavior identik)        |
 | **Manipulasi PDF**  | `lopdf` — pure Rust (merge, split, compress, validasi)         |
-| **Async Model**     | Upload → Draft → Enqueue → Tokio background task → Done        |
+| **Async Model**     | Upload → Draft → Queued → JobQueueWorker (SKIP LOCKED) → Done ✅ |
 | **Storage**         | Local FS (dev) → S3-compatible / RustFS (prod, MVP 4)          |
-| **Job Queue**       | PostgreSQL `SKIP LOCKED` (MVP 1) → dedicated queue (MVP 4)     |
+| **Job Queue**       | PostgreSQL `SKIP LOCKED` (MVP 4 — semua job, persist) ✅         |
 | **Auth**            | JWT (access + refresh token) ✅                                 |
 | **API Style**       | REST + OpenAPI via utoipa ✅                                    |
 | **DB**              | PostgreSQL via SQLx ✅                                          |
